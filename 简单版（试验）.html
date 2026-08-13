@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI聊天界面</title>
+    <style>
+        *{margin:0;padding:0;box-sizing:border-box;font-family:Microsoft YaHei}
+        body{max-width:700px;margin:30px auto;padding:0 15px}
+        #chatBox{height:500px;border:1px solid #ccc;padding:15px;overflow-y:auto;margin-bottom:15px;border-radius:8px}
+        .msg{margin:8px 0;}
+        .user{text-align:right}
+        .user span{background:#4096ff;color:#fff;padding:8px 12px;border-radius:12px;display:inline-block;max-width:80%}
+        .ai{text-align:left}
+        .ai span{background:#eee;padding:8px 12px;border-radius:12px;display:inline-block;max-width:80%}
+        #inputArea{display:flex;gap:10px}
+        #msgInput{flex:1;padding:10px;border:1px solid #ccc;border-radius:6px;font-size:16px}
+        #sendBtn{padding:10px 22px;background:#4096ff;color:white;border:none;border-radius:6px;cursor:pointer}
+    </style>
+</head>
+<body>
+    <div id="chatBox"></div>
+    <div id="inputArea">
+        <input type="text" id="msgInput" placeholder="输入消息，回车发送">
+        <button id="sendBtn">发送</button>
+    </div>
+
+    <script>
+        const chatBox = document.getElementById('chatBox');
+        const msgInput = document.getElementById('msgInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const apiUrl = "http://127.0.0.1:8000/chat";
+
+        function addMsg(text, isUser){
+            const div = document.createElement('div');
+            div.className = isUser ? "msg user" : "msg ai";
+            div.innerHTML = `<span>${text}</span>`;
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        async function sendMessage(){
+            const text = msgInput.value.trim();
+            if(!text) return;
+            addMsg(text,true);
+            msgInput.value = "";
+            try{
+                const res = await fetch(apiUrl,{
+                    method:"POST",
+                    headers:{"Content-Type":"application/json"},
+                    body:JSON.stringify({user_input:text})
+                })
+                const data = await res.json();
+                addMsg(data.result,false);
+            }catch(err){
+                addMsg("连接后端失败，请确认PowerShell后端服务已启动！",false);
+                console.error(err);
+            }
+        }
+
+        sendBtn.onclick = sendMessage;
+        msgInput.onkeydown = e=>{if(e.key==="Enter") sendMessage()}
+    </script>
+</body>
+</html>
