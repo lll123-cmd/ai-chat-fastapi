@@ -143,18 +143,23 @@ def background_make_title(session_id: str, user_text: str, ai_text: str):
         "1. 5-15个字，概括整段对话核心主题，不要只看用户第一句\n"
         "2. 不要标点，不要解释，只输出标题文字"
     )
+    # 整段对话塞进一条 user 消息。原来拆成 user + assistant 两条，messages 以
+    # assistant 结尾，模型认为这一轮已经答完，直接返回空字符串
+    # （实测 completion_tokens=0、finish_reason=stop），标题永远是空的。
+    conversation = f"用户：{user_text}\n助手：{ai_text}"
     messages = [
         {"role": "system", "content": prompt},
-        {"role": "user", "content": user_text},
-        {"role": "assistant", "content": ai_text},
+        {"role": "user", "content": conversation},
     ]
+    title = ""
     try:
         resp = client.chat.completions.create(
             model=MODEL, messages=messages, temperature=0.3, max_tokens=40
         )
-        title = resp.choices[0].message.content.strip()
+        title = (resp.choices[0].message.content or "").strip()
     except Exception as e:
         print("生成标题出错：", repr(e))
+    if not title:            # 模型没给出标题就退回用户第一句，不要写个空标题进库
         title = user_text[:12]
     try:
         save_title(session_id, title, user_text)

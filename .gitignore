@@ -7,3 +7,7 @@ __pycache__/
 
 # 密钥
 .env
+
+# 虚拟环境
+.venv/
+venv/
