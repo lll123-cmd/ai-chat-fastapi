@@ -195,9 +195,26 @@
             transition: all 0.25s ease;
             box-shadow: 0 3px 10px rgba(37, 99, 235, 0.25);
         }
-        #sendBtn:hover{
+        #sendBtn:hover:not(:disabled){
             transform: translateY(-2px);
             box-shadow: 0 5px 14px rgba(37, 99, 235, 0.35);
+        }
+        /* 发送中：按钮置灰不可点，防止用户以为没反应而连点，发出好几个请求 */
+        #sendBtn:disabled{
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+        /* 出错的气泡标红，和正常回答区分开 */
+        .ai-msg.error-msg .msg-text{
+            background-color: #fef2f2;
+            border-color: #fecaca;
+            color: #b91c1c;
+            white-space: pre-wrap;
+        }
+        .ai-msg.pending .msg-text{
+            color: #9ca3af;
         }
     </style>
 </head>
@@ -227,7 +244,10 @@
 
         //生成会话唯一id
         function makeSessionId(){
-            return "sess_"+Date.now();
+            // 原来是 "sess_"+Date.now()：同一毫秒内连点两次"新建对话"会得到相同 id，
+            // 两个会话的历史就在后端串成一条了。用 UUID 保证唯一。
+            if(window.crypto && crypto.randomUUID) return "sess_" + crypto.randomUUID();
+            return "sess_" + Date.now() + "_" + Math.random().toString(16).slice(2);
         }
 
         // 删除指定对话
@@ -252,10 +272,16 @@
             allChats.forEach((chat, index) => {
                 const item = document.createElement('div');
                 item.className = `history-item ${currentChatIndex === index ? 'active' : ''}`;
-                item.innerHTML = `
-                    <div class="chat-name">${chat.title}</div>
-                    <div class="del-btn" data-index="${index}">×</div>
-                `;
+                // 标题来自用户输入，拼进 innerHTML 会让 <img src=x onerror=...> 之类
+                // 被当成 HTML 执行（XSS）。纯文本一律用 textContent。
+                const nameEl = document.createElement('div');
+                nameEl.className = 'chat-name';
+                nameEl.textContent = chat.title;
+                const delEl = document.createElement('div');
+                delEl.className = 'del-btn';
+                delEl.dataset.index = index;
+                delEl.textContent = '×';
+                item.append(nameEl, delEl);
                 // 点击文字切换对话
                 item.querySelector('.chat-name').onclick = () => switchChat(index);
                 // 点击叉号删除对话
@@ -314,7 +340,12 @@
             msgList.forEach(msg => {
                 const div = document.createElement('div');
                 div.className = `msg ${msg.type === 'user' ? 'user-msg' : 'ai-msg'}`;
-                div.innerHTML = `<div class="msg-text">${msg.content}</div>`;
+                if(msg.error) div.classList.add('error-msg');
+                if(msg.pending) div.classList.add('pending');
+                const textEl = document.createElement('div');
+                textEl.className = 'msg-text';
+                textEl.textContent = msg.content;   // 同上，不用 innerHTML 拼内容
+                div.appendChild(textEl);
                 chatBox.appendChild(div);
             })
             chatBox.scrollTop = chatBox.scrollHeight;
@@ -354,6 +385,12 @@
             renderChatContent();
             renderHistory();
 
+            // 发送中：禁用输入并放一个占位气泡
+            setSending(true);
+            chat.messages.push({type:'ai', content:'正在思考…', pending:true});
+            renderChatContent();
+
+            let reply, isError = false;
             try{
                 // 请求本地FastAPI后端，端口8000
                 const res = await fetch("http://127.0.0.1:8000/chat",{
@@ -367,30 +404,76 @@
                         is_first_msg: isFirstMessage
                     })
                 })
+                // 注意：HTTP 500 不会让 fetch 抛异常，它只在网络层断了才 reject。
+                // 不显式判断 res.ok，服务器报的错就会被 res.json() 解析失败盖成"连接失败"。
+                if(!res.ok){
+                    const raw = await res.text();
+                    throw new Error(`后端返回 ${res.status}：${raw.slice(0,200)}`);
+                }
                 const data = await res.json();
                 //后端返回字段 ai_answer，不是 result
-                chat.messages.push({
-                    type: 'ai',
-                    content: data.ai_answer
-                })
+                if(!data.ai_answer) throw new Error(data.error || "后端没有返回内容");
+                reply = data.ai_answer;
             }catch(err){
-                // 连接失败提示
-                chat.messages.push({
-                    type: 'ai',
-                    content: "连接后端失败！请确认后端服务已经启动"
-                })
+                // 把真实原因显示出来，不要再一律说成"连接后端失败"——
+                // 之前正是这句提示把 sqlite 的 OperationalError 盖住了。
+                isError = true;
+                reply = "出错了：" + err.message + "\n（后端窗口里有完整报错，以那里为准）";
                 console.error("接口请求错误：",err);
+            }finally{
+                setSending(false);
             }
+
+            chat.messages.pop();                 // 去掉占位气泡
+            chat.messages.push({type:'ai', content:reply, error:isError});
             saveStorage();
             renderChatContent();
             renderHistory();
+
+            // 第一条消息：后端在后台生成标题，过一会儿来取
+            if(isFirstMessage && !isError) refreshTitle(chat);
+        }
+
+        // 发送中状态：按钮和输入框一起禁用
+        function setSending(sending){
+            const btn = document.getElementById('sendBtn');
+            const input = document.getElementById('inputText');
+            btn.disabled = sending;
+            input.disabled = sending;
+            btn.textContent = sending ? "…" : "发送";
+            if(!sending) input.focus();
+        }
+
+        // 取后端 AI 生成的会话标题。
+        // 原来后端调模型生成标题写进 sessions 表，前端却从来不读，一直用用户第一句的前12个字，
+        // 整个 background_make_title 白做了。
+        async function refreshTitle(chat, tries = 6){
+            for(let i = 0; i < tries; i++){
+                await new Promise(r => setTimeout(r, 1500));
+                try{
+                    const res = await fetch("http://127.0.0.1:8000/session_title/"
+                                            + encodeURIComponent(chat.session_id));
+                    if(!res.ok) continue;
+                    const data = await res.json();
+                    if(data.title){
+                        chat.title = data.title;
+                        saveStorage();
+                        renderHistory();
+                        return;
+                    }
+                }catch(err){
+                    console.error("取标题失败：", err);
+                    return;
+                }
+            }
         }
 
         // 绑定按钮事件
         document.getElementById('sendBtn').addEventListener('click', sendMessage);
         document.getElementById('newChatBtn').addEventListener('click', createNewChat);
         document.getElementById('inputText').addEventListener('keydown', e=>{
-            if(e.key === 'Enter') sendMessage();
+            // e.isComposing：中文输入法正在组词时按回车是"选词"，不该当成发送
+            if(e.key === 'Enter' && !e.isComposing) sendMessage();
         })
 
         // 页面初始化
