@@ -50,3 +50,33 @@ FastAPI + SQLite + 原生 HTML 的多轮对话小应用，模型走硅基流动�
 ## 排查
 
 前端气泡里的报错只是转述，**以后端窗口的输出为准**。
+
+### 报 `Address already in use`
+
+8000 端口被别的程序占了。看是谁占的：
+
+```bash
+ss -ltnp | grep :8000
+```
+
+换个端口启动（**前端 html 里的 `http://127.0.0.1:8000` 也要跟着改**）：
+
+```bash
+PORT=8010 python main.py
+```
+
+### 报 `APITimeoutError: Request timed out`
+
+多半是本机开了代理（Clash / v2ray 等），把 `api.siliconflow.cn` 也代理走了。
+硅基流动是国内服务（解析到阿里云上海），绕道境外代理会慢十几倍甚至超时。
+把它加进不代理列表：
+
+```bash
+export NO_PROXY="$NO_PROXY,api.siliconflow.cn"    # Linux / macOS
+```
+
+```powershell
+$env:NO_PROXY="api.siliconflow.cn"                # Windows PowerShell
+```
+
+Windows 上用 Clash 的话，也可以在软件的「绕过代理」/ Bypass 列表里加上这个域名。

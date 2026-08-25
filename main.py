@@ -25,6 +25,8 @@ BASE_URL = "https://api.siliconflow.cn/v1"
 MODEL = "Qwen/Qwen2.5-7B-Instruct"   # 硅基流动的模型名必须带厂商前缀 Qwen/，少了会报 20012
 DB = "chat_history.db"               # 文件名不带空格；旧的 "chat history.db" 表结构已过时，弃用
 HISTORY_TURNS = 10                   # 每次带多少轮历史发给模型
+PORT = int(os.environ.get("PORT", "8000"))   # 8000 被占时：PORT=8010 python main.py
+                                            # （注意前端 html 里的地址也要跟着改）
 SYSTEM_PROMPT = "你是AI助手，简洁友好地回答问题。"
 
 app = FastAPI()
@@ -35,7 +37,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+# timeout：SDK 默认读超时是 600 秒，网络不通时要干等 10 分钟才报错，改成 60 秒快速失败。
+# max_retries：默认 2 次，显式写出来提醒一下——一次请求最长可能是 60×3 秒。
+client = OpenAI(api_key=API_KEY, base_url=BASE_URL, timeout=60.0, max_retries=2)
 
 
 class ChatRequest(BaseModel):
@@ -207,4 +211,4 @@ def session_title(session_id: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=PORT)
